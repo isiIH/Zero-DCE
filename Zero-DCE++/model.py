@@ -14,9 +14,9 @@ class SeparableConv(nn.Module):
     x = self.pointwise(x)
     return x
 
-class DCE_Net_ext(nn.Module):
+class DCE_Net(nn.Module):
   def __init__(self, scale_factor=1.0):
-    super(DCE_Net_ext, self).__init__()
+    super(DCE_Net, self).__init__()
 
     # Channels
     self.c_mid = 32
@@ -48,7 +48,7 @@ class DCE_Net_ext(nn.Module):
     if self.scale_factor > 1:
       A = F.interpolate(A, size=x.shape[2:], mode='bilinear', align_corners=False)
 
-    for k in range(8):
+    for _ in range(8):
         x = x + A * x * (1.0 - x)
 
     return x, A

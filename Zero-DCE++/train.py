@@ -1,12 +1,12 @@
 from argparse import ArgumentParser
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader
 from tqdm import tqdm
 from pathlib import Path
 import os
 
-from model import DCE_Net_ext
+from model import DCE_Net
 from dataLoader import LowLightLoader
 from loss import SPA_Loss, EXP_Loss, COL_Loss, ILLUM_Loss
 
@@ -26,8 +26,8 @@ def train_dce_net():
   dir_checkpoint.mkdir(parents=True, exist_ok=True)
 
   # Load Model
-  model = DCE_Net_ext(12).to(device)
-  model.apply(weights_init)
+  model = DCE_Net(1).to(device)
+  # model.apply(weights_init)
   optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
   start_epoch = 1
   train_losses = []
@@ -51,18 +51,13 @@ def train_dce_net():
     print(f'Model loaded from {args.pretrain_dir} -> Resuming at epoch {start_epoch}')
 
   # Load Dataset
-  dataset = LowLightLoader(args.image_path)
+  train_set = LowLightLoader(args.train_path)
+  val_set = LowLightLoader(args.val_path)
 
   # Create data loaders
-  n_val = int(len(dataset) * args.val)
-  n_train = len(dataset) - n_val
-  train_set, val_set = random_split(dataset, [n_train, n_val], generator=torch.Generator().manual_seed(0))
-
   loader_args = dict(batch_size=args.batch_size, num_workers=args.num_workers, pin_memory=True, persistent_workers=True)
   train_loader = DataLoader(train_set, shuffle=True, **loader_args)
   val_loader = DataLoader(val_set, shuffle=False, **loader_args)
-
-  scaler = torch.amp.GradScaler('cuda')
 
   # Init Losses with weights
   L_spa = SPA_Loss().to(device)
@@ -81,16 +76,13 @@ def train_dce_net():
 
         image = batch.to(device)
 
-        with torch.amp.autocast('cuda'):
-          enhanced_image, A = model(image)
-          loss = L_spa(image, enhanced_image) + L_exp(enhanced_image) + L_col(enhanced_image) + L_illum(A)
+        enhanced_image, A = model(image)
+        loss = L_spa(image, enhanced_image) + L_exp(enhanced_image) + L_col(enhanced_image) + L_illum(A)
 
         optimizer.zero_grad(set_to_none=True)
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
+        loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(),args.grad_clip_norm)
-        scaler.step(optimizer)
-        scaler.update()
+        optimizer.step()
 
         train_loss += loss.item()
         pbar.set_postfix({'loss': f'{loss.item():.4f}'})
@@ -140,18 +132,18 @@ def train_dce_net():
 
 def get_args():
     parser = ArgumentParser(description='Train the DCE-Net on the SICE dataset')
-    parser.epochs = 50
+    parser.epochs = 200
     parser.batch_size = 8
     parser.lr = 1e-4
     parser.load = False
     parser.pretrain_dir = "checkpoints/best_model.pth"
-    parser.val = 0.2
-    parser.image_path = "../data/train_data/"
+    parser.train_path = "/content/sice_split/train/"
+    parser.val_path = "/content/sice_split/val/"
     parser.checkpoint_folder = "checkpoints/"
     parser.num_workers = 2
     parser.weight_decay = 1e-4
     parser.grad_clip_norm = 0.1
-    parser.patience = 5
+    parser.patience = 10
 
     return parser
 

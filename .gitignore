@@ -78,6 +78,7 @@ target/
 
 # Jupyter Notebook
 .ipynb_checkpoints
+*.ipynb
 
 # IPython
 profile_default/
@@ -222,3 +223,6 @@ __marimo__/
 # Lol Dataset
 lol_dataset/
 archive.zip
+
+# Repos
+Zero-DCE_extension/

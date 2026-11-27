@@ -5,14 +5,14 @@ import torchvision.transforms.functional as TF
 from pathlib import Path
 from tqdm import tqdm
 
-from model import DCE_Net_ext
+from model import DCE_Net
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 niqe_metric = pyiqa.create_metric('niqe', device=device)
 
 def test_wo_ref(checkpoint_path, image_dir, save_path=None):
 
-    model = DCE_Net_ext(12).to(device)
+    model = DCE_Net(12).to(device)
     checkpoint = torch.load(checkpoint_path, map_location=device)
     model.load_state_dict(checkpoint['state_dict'] if 'state_dict' in checkpoint else checkpoint)
     model.eval()

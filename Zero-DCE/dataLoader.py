@@ -6,7 +6,7 @@ from PIL import Image
 import numpy as np
 
 class LowLightLoader(Dataset):
-  def __init__(self, images_path, size=512):
+  def __init__(self, images_path, size=256):
     self.size = size
     self.images_path = Path(images_path)
     files = sorted([

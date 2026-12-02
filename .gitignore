@@ -226,3 +226,8 @@ archive.zip
 
 # Repos
 Zero-DCE_extension/
+
+# Datasets
+*.zip
+val_data/
+train_data/

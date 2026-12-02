@@ -137,8 +137,8 @@ def get_args():
     parser.lr = 1e-4
     parser.load = False
     parser.pretrain_dir = "checkpoints/best_model.pth"
-    parser.train_path = "/content/sice_split/train/"
-    parser.val_path = "/content/sice_split/val/"
+    parser.train_path = "/go2_ws/Zero-DCE/data/train_data/"
+    parser.val_path = "/go2_ws/Zero-DCE/data/val_data/"
     parser.checkpoint_folder = "checkpoints/"
     parser.num_workers = 2
     parser.weight_decay = 1e-4

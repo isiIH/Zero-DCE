@@ -24,30 +24,32 @@ print(f"Usando dispositivo: {device}")
 
 checkpoint_path = "Zero-DCE++/checkpoints/best_model_dce_net_ext.pth"
 #checkpoint_path = "Zero-DCE++/checkpoints/Epoch99.pth"
-model = DCE_Net(12).to(device)
+model = DCE_Net(12).to(device).half()
 checkpoint = torch.load(checkpoint_path, map_location=device)
 model.load_state_dict(checkpoint['state_dict'] if 'state_dict' in checkpoint else checkpoint)
 model.eval()
 
 # YOLO
-weights = hf_hub_download(
-    repo_id="dronefreak/exdark-yolo11m",
-    filename="best.pt"
-)
-yolo_model = YOLO(weights)
+#weights = hf_hub_download(
+#    repo_id="dronefreak/exdark-yolo11m",
+#    filename="best.pt"
+#)
+#yolo_model = YOLO(weights)
 
-def test_zero_dce(frame_rgb):
+engine_path = '/root/.cache/huggingface/hub/models--dronefreak--exdark-yolo11m/snapshots/fd6ed81a2cf411eda4c955392d4b4c553c78cf7f/best.engine'
+yolo_model = YOLO(engine_path, task="detect")
 
-    # total_niqe = 0.0
+def enhance_frame(frame_bgr):
+    """Recibe BGR de OpenCV, invierte canales en GPU (BGR->RGB) y devuelve RGB uint8."""
     with torch.no_grad():
-        low_tensor = torch.from_numpy(frame_rgb).to(device, non_blocking=True)
-        low_tensor = low_tensor.permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
-        with torch.amp.autocast('cuda', enabled=(device.type == 'cuda')):
-            enh_tensor, _ = model(low_tensor)
-        enh_tensor = torch.clamp(enh_tensor, 0.0, 1.0)
-
-        enh_uint8 = (
-            enh_tensor.squeeze(0)
+        # Subir BGR, invertir canales [2, 1, 0] en GPU y normalizar en FP16
+        t = torch.from_numpy(frame_bgr).to(device, non_blocking=True)
+        t = t[:, :, [2, 1, 0]].permute(2, 0, 1).unsqueeze(0).half().div_(255.0)
+        
+        enh, _ = model(t)
+        
+        enh_rgb = (
+            enh.squeeze(0)
             .clamp_(0.0, 1.0)
             .mul_(255.0)
             .byte()
@@ -56,31 +58,41 @@ def test_zero_dce(frame_rgb):
             .numpy()
         )
 
-        # total_niqe += niqe_metric(enh_tensor).item()
-    
-    return enh_uint8
-
-    # n = len(files)
-    # print(f"\n NIQE Score with {n} images ({Path(image_dir).name}):")
-    # print(f"  NIQE (↓) : {total_niqe / n:.4f}")
+    enh_bgr = enh_rgb[:, :, ::-1].copy()
+    return enh_rgb, enh_bgr
 
 # --- Antes del while True (warm-up en GPU para evitar el salto de 4.7s en Frame 0) ---
-dummy_rgb = np.zeros((480, 640, 3), dtype=np.uint8)
-_ = test_zero_dce(dummy_rgb)
-_ = yolo_model.predict(dummy_rgb, conf=0.15, verbose=False)
+dummy_rgb = np.zeros((416, 416, 3), dtype=np.uint8)
+_ = enhance_frame(dummy_rgb)
+_ = yolo_model.predict(dummy_rgb, imgsz=416, conf=0.15, verbose=False)
 
-gamma = 5.0
-gain = 0.35
-lut = np.array(
-    [np.clip(((i / 255.0) ** gamma) * gain * 255.0, 0, 255) for i in range(256)],
-    dtype=np.uint8,
-)
+def log_yolo_boxes(entity_path, results, class_names):
+    """Envía solo coordenadas a Rerun en lugar de renderizar píxeles con .plot()."""
+    boxes = results.boxes
+    if len(boxes) == 0:
+        rr.log(entity_path, rr.Clear(recursive=False), static=True)
+        return
+    xyxy = boxes.xyxy.cpu().numpy()
+    cls_ids = boxes.cls.cpu().numpy().astype(int)
+    confs = boxes.conf.cpu().numpy()
+    labels = [f"{class_names[c]} {conf:.2f}" for c, conf in zip(cls_ids, confs)]
+    rr.log(
+        entity_path,
+        rr.Boxes2D(array=xyxy, array_format=rr.Box2DFormat.XYXY, labels=labels, class_ids=cls_ids), static=True
+    )
 
-def simulate_low_light(img_rgb):
-    return cv2.LUT(img_rgb, lut)
+def apply_clahe(img_bgr, clip_limit=2.0, tile_grid_size=(8, 8)):
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
+    l_eq = clahe.apply(l)
+
+    lab_eq = cv2.merge((l_eq, a, b))
+    return cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
 
 def main():
-    rr.init("Real-Time Camera + Zero-DCE", spawn=False)
+    rr.init("Go2 Real-Time Camera + Zero-DCE", spawn=False)
     rr.connect_tcp("192.168.1.206:9876")
 
     # Abrir la cámara (0 suele ser la webcam integrada; prueba 1 o 2 para cámaras USB/RealSense)
@@ -108,9 +120,12 @@ def main():
     print("Transmitiendo video a Rerun. Presiona Ctrl+C en la terminal para detener.")
 
     blueprint = rrb.Blueprint(
-        rrb.Horizontal(
+        rrb.Vertical(
             rrb.Spatial2DView(origin="camera/image", name="Original Image"),
-            rrb.Spatial2DView(origin="camera/enhanced_img", name="Enhanced Image")
+            rrb.Horizontal(
+                rrb.Spatial2DView(origin="camera/enhanced_img", name="Zero-DCE++ Image"),
+                rrb.Spatial2DView(origin="camera/clahe_img", name="Clahe Image")
+            )
         ),
         collapse_panels=True,
     )
@@ -120,28 +135,28 @@ def main():
     try:
         while True:
             t0 = time.perf_counter()
-            ret, frame = cap.read()
+            ret, frame_bgr = cap.read()
             if not ret:
                 break
             t_cam = time.perf_counter()
 
-            #frame = simulate_low_light(frame)
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            enhanced_frame = test_zero_dce(frame_rgb)
-            enhanced_bgr = cv2.cvtColor(enhanced_frame, cv2.COLOR_RGB2BGR)
+            enhanced_rgb, enhanced_bgr = enhance_frame(frame_bgr)
+            frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            clahe_img = apply_clahe(frame_bgr)
+            clahe_rgb = cv2.cvtColor(clahe_img, cv2.COLOR_BGR2RGB)
 
-            yolo_image = yolo_model(frame, verbose=False)[0].plot()
-            yolo_image = cv2.cvtColor(yolo_image, cv2.COLOR_BGR2RGB)
-            
-            enhanced_yolo_image = yolo_model(enhanced_bgr, verbose=False)[0].plot()
-            enhanced_yolo_image = cv2.cvtColor(enhanced_yolo_image, cv2.COLOR_BGR2RGB)
-            if device.type == 'cuda':
-                torch.cuda.synchronize()
+            res_orig = yolo_model.predict(frame_bgr, imgsz=416, conf=0.35, verbose=False)[0]
+            res_enh = yolo_model.predict(enhanced_bgr, imgsz=416, conf=0.35, verbose=False)[0]
+            res_clahe = yolo_model.predict(clahe_img, imgsz=416, conf=0.35, verbose=False)[0]
             t_inf = time.perf_counter()
 
-            # Si estás en localhost (127.0.0.1), enviar sin comprimir (o calidad 75) evita el cuello de botella de CPU
-            rr.log("camera/image", rr.Image(yolo_image).compress(jpeg_quality=75), static=True)
-            rr.log("camera/enhanced_img", rr.Image(enhanced_yolo_image).compress(jpeg_quality=75), static=True)
+            rr.log("camera/image", rr.Image(frame_rgb).compress(jpeg_quality=70), static=True)
+            log_yolo_boxes("camera/image/boxes", res_orig, yolo_model.names)
+
+            rr.log("camera/enhanced_img", rr.Image(enhanced_rgb).compress(jpeg_quality=70), static=True)
+            log_yolo_boxes("camera/enhanced_img/boxes", res_enh, yolo_model.names)
+            rr.log("camera/clahe_img", rr.Image(clahe_rgb).compress(jpeg_quality=70), static=True)
+            log_yolo_boxes("camera/clahe_img/boxes", res_clahe, yolo_model.names)
             t_log = time.perf_counter()
 
             if frame_idx % 30 == 0:

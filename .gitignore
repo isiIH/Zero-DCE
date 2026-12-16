@@ -232,4 +232,8 @@ Zero-DCE_extension/
 val_data/
 train_data/
 
+# Weights
 *.pt
+*.engine
+*.onnx
+

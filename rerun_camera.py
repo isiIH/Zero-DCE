@@ -1,53 +1,36 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
 import time
 import cv2
+import numpy as np
 import rerun as rr
 import rerun.blueprint as rrb
-import numpy as np
-# import pyiqa
 import torch
-import torchvision.transforms.functional as TF
-import sys
-import os
-
 from ultralytics import YOLO
-from huggingface_hub import hf_hub_download
 
 sys.path.append(os.path.abspath("Zero-DCE++"))
-#sys.path.append(os.path.abspath("Zero-DCE_extension/Zero-DCE++"))
-
 from model import DCE_Net
-#import model as m
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-print(f"Usando dispositivo: {device}")
-# niqe_metric = pyiqa.create_metric('niqe', device=device)
 
-checkpoint_path = "Zero-DCE++/checkpoints/best_model_dce_net_ext.pth"
-#checkpoint_path = "Zero-DCE++/checkpoints/Epoch99.pth"
-model = DCE_Net(12).to(device).half()
-checkpoint = torch.load(checkpoint_path, map_location=device)
-model.load_state_dict(checkpoint['state_dict'] if 'state_dict' in checkpoint else checkpoint)
-model.eval()
+class ZeroDCEEnhancer:
+    def __init__(self, checkpoint_path: str, device: torch.device, scale_factor: int = 12):
+        self.device = device
+        self.model = DCE_Net(scale_factor).to(self.device).half()
+        checkpoint = torch.load(checkpoint_path, map_location=self.device)
+        self.model.load_state_dict(checkpoint.get("state_dict", checkpoint))
+        self.model.eval()
 
-# YOLO
-#weights = hf_hub_download(
-#    repo_id="dronefreak/exdark-yolo11m",
-#    filename="best.pt"
-#)
-#yolo_model = YOLO(weights)
-
-engine_path = '/root/.cache/huggingface/hub/models--dronefreak--exdark-yolo11m/snapshots/fd6ed81a2cf411eda4c955392d4b4c553c78cf7f/best.engine'
-yolo_model = YOLO(engine_path, task="detect")
-
-def enhance_frame(frame_bgr):
-    """Recibe BGR de OpenCV, invierte canales en GPU (BGR->RGB) y devuelve RGB uint8."""
-    with torch.no_grad():
-        # Subir BGR, invertir canales [2, 1, 0] en GPU y normalizar en FP16
-        t = torch.from_numpy(frame_bgr).to(device, non_blocking=True)
+    @torch.no_grad()
+    def enhance(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Recibe BGR uint8, ejecuta Zero-DCE++ en FP16 y retorna (RGB, BGR)."""
+        t = torch.from_numpy(frame_bgr).to(self.device, non_blocking=True)
         t = t[:, :, [2, 1, 0]].permute(2, 0, 1).unsqueeze(0).half().div_(255.0)
-        
-        enh, _ = model(t)
-        
+
+        enh, _ = self.model(t)
+
         enh_rgb = (
             enh.squeeze(0)
             .clamp_(0.0, 1.0)
@@ -57,123 +40,283 @@ def enhance_frame(frame_bgr):
             .cpu()
             .numpy()
         )
+        enh_bgr = enh_rgb[:, :, ::-1].copy()
+        return enh_rgb, enh_bgr
 
-    enh_bgr = enh_rgb[:, :, ::-1].copy()
-    return enh_rgb, enh_bgr
 
-# --- Antes del while True (warm-up en GPU para evitar el salto de 4.7s en Frame 0) ---
-dummy_rgb = np.zeros((416, 416, 3), dtype=np.uint8)
-_ = enhance_frame(dummy_rgb)
-_ = yolo_model.predict(dummy_rgb, imgsz=416, conf=0.15, verbose=False)
+class CLAHEEnhancer:
+    def __init__(self, clip_limit: float = 2.0, tile_grid_size: tuple[int, int] = (8, 8)):
+        self.clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
 
-def log_yolo_boxes(entity_path, results, class_names):
-    """Envía solo coordenadas a Rerun en lugar de renderizar píxeles con .plot()."""
-    boxes = results.boxes
-    if len(boxes) == 0:
-        rr.log(entity_path, rr.Clear(recursive=False), static=True)
-        return
-    xyxy = boxes.xyxy.cpu().numpy()
-    cls_ids = boxes.cls.cpu().numpy().astype(int)
-    confs = boxes.conf.cpu().numpy()
-    labels = [f"{class_names[c]} {conf:.2f}" for c, conf in zip(cls_ids, confs)]
-    rr.log(
-        entity_path,
-        rr.Boxes2D(array=xyxy, array_format=rr.Box2DFormat.XYXY, labels=labels, class_ids=cls_ids), static=True
-    )
+    def enhance(self, frame_bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Aplica CLAHE sobre el canal L en espacio LAB y retorna (RGB, BGR)."""
+        lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        l_eq = self.clahe.apply(l)
+        lab_eq = cv2.merge((l_eq, a, b))
 
-def apply_clahe(img_bgr, clip_limit=2.0, tile_grid_size=(8, 8)):
-    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
-    l, a, b = cv2.split(lab)
+        enh_bgr = cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
+        enh_rgb = cv2.cvtColor(enh_bgr, cv2.COLOR_BGR2RGB)
+        return enh_rgb, enh_bgr
 
-    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
-    l_eq = clahe.apply(l)
 
-    lab_eq = cv2.merge((l_eq, a, b))
-    return cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
+# Bicycle(1), Car(2), Motorbike(3), Bus(5), Boat(8), Cat(15), Dog(16), Chair(56), Dining table(60), Bottle(39), Cup(41), People(0)
+EXDARK_COCO_CLASSES = [0, 1, 2, 3, 5, 8, 15, 16, 39, 41, 56, 60]
 
-def main():
-    rr.init("Go2 Real-Time Camera + Zero-DCE", spawn=False)
-    rr.connect_tcp("192.168.1.206:9876")
 
-    # Abrir la cámara (0 suele ser la webcam integrada; prueba 1 o 2 para cámaras USB/RealSense)
-    iface = "eth0"
+class ObjectDetector:
+    def __init__(self, model_path: str, imgsz: int = 416, conf: float = 0.35, classes: list = None):
+        self.model = YOLO(model_path, task="detect")
+        self.imgsz = imgsz
+        self.conf = conf
+        self.classes = classes
 
+    @property
+    def names(self):
+        return self.model.names
+
+    def detect(self, frame_bgr: np.ndarray):
+        return self.model.predict(
+            frame_bgr,
+            imgsz=self.imgsz,
+            conf=self.conf,
+            classes=self.classes,
+            verbose=False
+        )[0]
+
+
+def open_go2_camera(iface: str = "eth0", multicast_ip: str = "230.1.1.1", port: int = 1720) -> cv2.VideoCapture:
     gst_pipeline = (
-        f"udpsrc address=230.1.1.1 port=1720 multicast-iface={iface} auto-multicast=true "
+        f"udpsrc address={multicast_ip} port={port} multicast-iface={iface} auto-multicast=true "
         "! application/x-rtp,media=video,encoding-name=H264 "
         "! rtph264depay ! h264parse ! avdec_h264 "
         "! videoconvert ! video/x-raw,format=BGR "
         "! appsink drop=true max-buffers=1 sync=false"
     )
-
-    #cap = cv2.VideoCapture(0)
     cap = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
-
-    #cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
-    #cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    #cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    #cap.set(cv2.CAP_PROP_FPS, 30)
-
     if not cap.isOpened():
-        raise RuntimeError("No se pudo abrir la cámara. Verifica el índice o los permisos del dispositivo.")
+        raise RuntimeError(f"No se pudo abrir el stream GStreamer en la interfaz {iface}.")
+    return cap
 
-    print("Transmitiendo video a Rerun. Presiona Ctrl+C en la terminal para detener.")
+
+# =====================================================================
+# MÓDULO DE VISUALIZACIÓN (RERUN)
+# =====================================================================
+
+def setup_rerun(pc_ip: str, port: int = 9876):
+    rr.init("Go2 Real-Time Camera", spawn=False)
+    rr.connect_tcp(f"{pc_ip}:{port}")
 
     blueprint = rrb.Blueprint(
         rrb.Vertical(
             rrb.Spatial2DView(origin="camera/image", name="Original Image"),
             rrb.Horizontal(
                 rrb.Spatial2DView(origin="camera/enhanced_img", name="Zero-DCE++ Image"),
-                rrb.Spatial2DView(origin="camera/clahe_img", name="Clahe Image")
-            )
+                rrb.Spatial2DView(origin="camera/clahe_img", name="CLAHE Image"),
+            ),
         ),
         collapse_panels=True,
     )
     rr.send_blueprint(blueprint)
 
+
+def log_yolo_boxes(entity_path: str, results, class_names: dict | None):
+    if results is None or class_names is None or len(results.boxes) == 0:
+        rr.log(entity_path, rr.Clear(recursive=False), static=True)
+        return
+
+    boxes = results.boxes
+    xyxy = boxes.xyxy.cpu().numpy()
+    cls_ids = boxes.cls.cpu().numpy().astype(int)
+    confs = boxes.conf.cpu().numpy()
+    labels = [f"{class_names[c]} {conf:.2f}" for c, conf in zip(cls_ids, confs)]
+
+    rr.log(
+        entity_path,
+        rr.Boxes2D(array=xyxy, array_format=rr.Box2DFormat.XYXY, labels=labels, class_ids=cls_ids),
+        static=True,
+    )
+
+
+def log_frame_to_rerun(
+    orig_rgb: np.ndarray, res_orig,
+    dce_rgb: np.ndarray, res_dce,
+    clahe_rgb: np.ndarray, res_clahe,
+    class_names: dict | None,
+    jpeg_quality: int = 70
+):
+    rr.log("camera/image", rr.Image(orig_rgb).compress(jpeg_quality=jpeg_quality), static=True)
+    log_yolo_boxes("camera/image/boxes", res_orig, class_names)
+
+    rr.log("camera/enhanced_img", rr.Image(dce_rgb).compress(jpeg_quality=jpeg_quality), static=True)
+    log_yolo_boxes("camera/enhanced_img/boxes", res_dce, class_names)
+
+    rr.log("camera/clahe_img", rr.Image(clahe_rgb).compress(jpeg_quality=jpeg_quality), static=True)
+    log_yolo_boxes("camera/clahe_img/boxes", res_clahe, class_names)
+
+
+# =====================================================================
+# UTILIDADES DE MEDICIÓN DE TIEMPO Y BUCLE PRINCIPAL
+# =====================================================================
+
+def sync_gpu(device: torch.device):
+    """Sincroniza CUDA para medir tiempos reales de ejecución en GPU."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+
+
+def warmup_models(dce: ZeroDCEEnhancer, clahe: CLAHEEnhancer, detector: ObjectDetector | None, imgsz: int = 416):
+    dummy = np.zeros((imgsz, imgsz, 3), dtype=np.uint8)
+    _ = dce.enhance(dummy)
+    _ = clahe.enhance(dummy)
+    if detector is not None:
+        _ = detector.detect(dummy)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Benchmark en tiempo real Go2: Zero-DCE++, CLAHE y YOLO11.")
+    parser.add_argument(
+        "--ip",
+        type=str,
+        default="192.168.1.209",
+        help="Dirección IP del PC receptor de Rerun. Si se omite, se pedirá por consola."
+    )
+    parser.add_argument("--port", type=int, default=9876, help="Puerto TCP de Rerun (default: 9876).")
+    parser.add_argument("--iface", type=str, default="eth0", help="Interfaz de red del Go2 (default: eth0).")
+    parser.add_argument("--dce-weights", type=str, default="Zero-DCE++/checkpoints/best_model_dce_net_ext.pth")
+    parser.add_argument("--use-yolo", action="store_true", help="Habilita el detector de objetos con YOLO.")
+    parser.add_argument(
+        "--yolo-engine",
+        type=str,
+        default="yolo11n.engine",
+        help="Ruta al modelo YOLO11n (.engine o .pt)."
+    )
+    parser.add_argument(
+        "--only-exdark-classes",
+        action="store_true",
+        help="Filtra solo las 12 clases de ExDark dentro de COCO."
+    )
+    parser.add_argument("--conf", type=float, default=0.25, help="Umbral de confianza de YOLO.")
+    parser.add_argument("--sf", type=int, default=12, help="Factor de escala para Zero-DCE++")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    pc_ip = args.ip
+    if not pc_ip:
+        pc_ip = input("Ingresa la dirección IP de tu PC para Rerun (ej. 192.168.1.209): ").strip()
+    if not pc_ip:
+        raise ValueError("Debes ingresar una dirección IP válida.")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"[INFO] Dispositivo activo: {device}")
+
+    # Inicializar módulos
+    dce = ZeroDCEEnhancer(args.dce_weights, device=device, scale_factor=args.sf)
+    clahe = CLAHEEnhancer(clip_limit=2.0, tile_grid_size=(8, 8))
+
+    if args.use_yolo:
+        filter_classes = EXDARK_COCO_CLASSES if args.only_exdark_classes else None
+        detector = ObjectDetector(args.yolo_engine, imgsz=416, conf=args.conf, classes=filter_classes)
+        class_names = detector.names
+    else:
+        detector = None
+        class_names = None
+
+    print("[INFO] Ejecutando warm-up en GPU...")
+    warmup_models(dce, clahe, detector)
+    sync_gpu(device)
+
+    setup_rerun(pc_ip, port=args.port)
+    cap = open_go2_camera(iface=args.iface)
+
+    print(f"[INFO] Transmitiendo a {pc_ip}:{args.port} | YOLO: {'ON' if detector else 'OFF'}. Presiona Ctrl+C para detener.\n")
+
+    timings = {"cam": [], "dce": [], "clahe": [], "yolo_avg": [], "rerun": [], "total": []}
     frame_idx = 0
+
     try:
         while True:
-            t0 = time.perf_counter()
+            t_start = time.perf_counter()
+
+            # 1. Captura de cámara
             ret, frame_bgr = cap.read()
             if not ret:
+                print("[WARN] Frame perdido o fin de stream.")
                 break
             t_cam = time.perf_counter()
 
-            enhanced_rgb, enhanced_bgr = enhance_frame(frame_bgr)
+            # 2. Tiempo Zero-DCE++
+            sync_gpu(device)
+            t0 = time.perf_counter()
+            dce_rgb, dce_bgr = dce.enhance(frame_bgr)
+            sync_gpu(device)
+            t_dce = (time.perf_counter() - t0) * 1000.0
+
+            # 3. Tiempo CLAHE
+            t0 = time.perf_counter()
+            clahe_rgb, clahe_bgr = clahe.enhance(frame_bgr)
+            t_clahe = (time.perf_counter() - t0) * 1000.0
+
+            # 4. Tiempo YOLO (solo si --use-yolo está activo)
+            if detector is not None:
+                sync_gpu(device)
+                t0 = time.perf_counter()
+                res_orig = detector.detect(frame_bgr)
+                res_dce = detector.detect(dce_bgr)
+                res_clahe = detector.detect(clahe_bgr)
+                sync_gpu(device)
+                t_yolo_single = ((time.perf_counter() - t0) * 1000.0) / 3.0
+            else:
+                res_orig = res_dce = res_clahe = None
+                t_yolo_single = 0.0
+
+            # 5. Logging a Rerun
+            t0 = time.perf_counter()
             frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-            clahe_img = apply_clahe(frame_bgr)
-            clahe_rgb = cv2.cvtColor(clahe_img, cv2.COLOR_BGR2RGB)
+            log_frame_to_rerun(
+                frame_rgb, res_orig,
+                dce_rgb, res_dce,
+                clahe_rgb, res_clahe,
+                class_names
+            )
+            t_rerun = (time.perf_counter() - t0) * 1000.0
 
-            res_orig = yolo_model.predict(frame_bgr, imgsz=416, conf=0.35, verbose=False)[0]
-            res_enh = yolo_model.predict(enhanced_bgr, imgsz=416, conf=0.35, verbose=False)[0]
-            res_clahe = yolo_model.predict(clahe_img, imgsz=416, conf=0.35, verbose=False)[0]
-            t_inf = time.perf_counter()
+            t_end = time.perf_counter()
 
-            rr.log("camera/image", rr.Image(frame_rgb).compress(jpeg_quality=70), static=True)
-            log_yolo_boxes("camera/image/boxes", res_orig, yolo_model.names)
+            # Guardar métricas
+            timings["cam"].append((t_cam - t_start) * 1000.0)
+            timings["dce"].append(t_dce)
+            timings["clahe"].append(t_clahe)
+            timings["yolo_avg"].append(t_yolo_single)
+            timings["rerun"].append(t_rerun)
+            timings["total"].append((t_end - t_start) * 1000.0)
 
-            rr.log("camera/enhanced_img", rr.Image(enhanced_rgb).compress(jpeg_quality=70), static=True)
-            log_yolo_boxes("camera/enhanced_img/boxes", res_enh, yolo_model.names)
-            rr.log("camera/clahe_img", rr.Image(clahe_rgb).compress(jpeg_quality=70), static=True)
-            log_yolo_boxes("camera/clahe_img/boxes", res_clahe, yolo_model.names)
-            t_log = time.perf_counter()
-
-            if frame_idx % 30 == 0:
+            if frame_idx > 0 and frame_idx % 30 == 0:
+                mean_total = np.mean(timings["total"])
+                yolo_str = f"{np.mean(timings['yolo_avg']):.2f} ms" if detector else "OFF"
                 print(
                     f"Frame {frame_idx:04d} | "
-                    f"Cámara: {(t_cam - t0)*1000:.1f} ms | "
-                    f"Zero-DCE++: {(t_inf - t_cam)*1000:.1f} ms | "
-                    f"Rerun Log: {(t_log - t_inf)*1000:.1f} ms | "
-                    f"FPS Total: {1.0 / (t_log - t0):.1f}"
+                    f"Cámara: {np.mean(timings['cam']):.2f} ms | "
+                    f"Zero-DCE++: {np.mean(timings['dce']):.2f} ms | "
+                    f"CLAHE: {np.mean(timings['clahe']):.2f} ms | "
+                    f"YOLO (1 img): {yolo_str} | "
+                    f"Rerun: {np.mean(timings['rerun']):.2f} ms | "
+                    f"FPS Pipeline: {1000.0 / mean_total:.1f}"
                 )
+                for k in timings:
+                    timings[k].clear()
 
             frame_idx += 1
 
     except KeyboardInterrupt:
-        print("\nCaptura detenida por el usuario.")
+        print("\n[INFO] Captura detenida por el usuario.")
     finally:
         cap.release()
 
+
 if __name__ == "__main__":
     main()
+

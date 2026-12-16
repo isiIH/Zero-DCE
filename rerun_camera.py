@@ -99,6 +99,11 @@ def open_go2_camera(iface: str = "eth0", multicast_ip: str = "230.1.1.1", port: 
     return cap
 
 
+def compute_mean_intensity(img_rgb: np.ndarray) -> float:
+    """Calcula la intensidad media normalizada [0, 1] promediando los 3 canales RGB (como L_exp)."""
+    return float(img_rgb[::4, ::4].mean() / 255.0)
+
+
 # =====================================================================
 # MÓDULO DE VISUALIZACIÓN (RERUN)
 # =====================================================================
@@ -109,7 +114,11 @@ def setup_rerun(pc_ip: str, port: int = 9876):
 
     blueprint = rrb.Blueprint(
         rrb.Vertical(
-            rrb.Spatial2DView(origin="camera/image", name="Original Image"),
+            rrb.Horizontal(
+                rrb.Spatial2DView(origin="camera/image", name="Original Image"),
+                rrb.TextDocumentView(origin="camera/intensity", name="Mean Intensity [0-1]"),
+                column_shares=[3, 1],
+            ),
             rrb.Horizontal(
                 rrb.Spatial2DView(origin="camera/enhanced_img", name="Zero-DCE++ Image"),
                 rrb.Spatial2DView(origin="camera/clahe_img", name="CLAHE Image"),
@@ -145,6 +154,22 @@ def log_frame_to_rerun(
     class_names: dict | None,
     jpeg_quality: int = 70
 ):
+    int_orig = compute_mean_intensity(orig_rgb)
+    int_dce = compute_mean_intensity(dce_rgb)
+    int_clahe = compute_mean_intensity(clahe_rgb)
+
+    rr.log(
+        "camera/intensity",
+        rr.TextDocument(
+            f"**Intensidad Media:**\n\n"
+            f"- **Original:** `{int_orig:.4f}`\n"
+            f"- **Zero-DCE++:** `{int_dce:.4f}`\n"
+            f"- **CLAHE:** `{int_clahe:.4f}`",
+            media_type=rr.MediaType.MARKDOWN,
+        ),
+        static=True,
+    )
+
     rr.log("camera/image", rr.Image(orig_rgb).compress(jpeg_quality=jpeg_quality), static=True)
     log_yolo_boxes("camera/image/boxes", res_orig, class_names)
 
@@ -302,7 +327,7 @@ def main():
                     f"Cámara: {np.mean(timings['cam']):.2f} ms | "
                     f"Zero-DCE++: {np.mean(timings['dce']):.2f} ms | "
                     f"CLAHE: {np.mean(timings['clahe']):.2f} ms | "
-                    f"YOLO (1 img): {yolo_str} | "
+                    f"YOLO: {yolo_str} | "
                     f"Rerun: {np.mean(timings['rerun']):.2f} ms | "
                     f"FPS Pipeline: {1000.0 / mean_total:.1f}"
                 )
@@ -319,4 +344,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

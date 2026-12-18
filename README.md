@@ -47,8 +47,8 @@ pip install \
 
 | Dataset | Uso en el informe | Origen / Enlace | Notas |
 | :--- | :--- | :--- | :--- |
-| **SICE** (2002 imágenes) | Entrenamiento y validación | [GitHub Zero-DCE++](https://github.com/Li-Chongyi/Zero-DCE_extension/tree/main/Zero-DCE%2B%2B/data/train_data) | Incluido en este repositorio en formato `.zip` (carpeta `data/`) |
-| **LOL** (500 imágenes) | Evaluación de métricas (NIQE, PSNR, SSIM) | [Kaggle LOL-Dataset](https://www.kaggle.com/datasets/soumikrakshit/lol-dataset) | Incluido en este repositorio en formato `.zip` (carpeta `data/`) |
+| **SICE** (2002 imágenes) | Entrenamiento y validación | [GitHub Zero-DCE++](https://github.com/Li-Chongyi/Zero-DCE_extension/tree/main/Zero-DCE%2B%2B/data/train_data), [Drive Datasets Sice & LOL](https://drive.google.com/drive/folders/1SsdIHQJV5ZQAHBc7MV8XsO5LC0a1APbX?usp=sharing)) | Se debe incluir en la carpeta `data/` dentro de la carpeta raíz Zero-DCE |
+| **LOL** (500 imágenes) | Evaluación de métricas (NIQE, PSNR, SSIM) | [Kaggle LOL-Dataset](https://www.kaggle.com/datasets/soumikrakshit/lol-dataset), [Drive Datasets Sice & LOL](https://drive.google.com/drive/folders/1SsdIHQJV5ZQAHBc7MV8XsO5LC0a1APbX?usp=sharing)) | Se debe incluir en la carpeta `data/` dentro de la carpeta raíz Zero-DCE |
 | **ExDark** (7362 imágenes) | Evaluación de detección de objetos con YOLO11n | [Imágenes (Drive)](https://drive.google.com/file/d/1BHmPgu8EsHoFDDkMGLVoXIlCth2dW6Yx/view) y [Anotaciones (Drive)](https://drive.google.com/file/d/1P3iO3UYn7KoBi5jiUkogJq96N6maZS1i/view) | Se descarga automáticamente en el notebook de Colab |
 
 ---

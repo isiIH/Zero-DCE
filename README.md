@@ -11,7 +11,7 @@ Implementación, extensión y evaluación en tiempo real de las arquitecturas **
 | `dataLoader.py` | Modificado | Carga de imágenes para el entrenamiento de Zero-DCE y Zero-DCE++ |
 | `model.py` | Modificado | Descripción de la arquitectura DCE_Net para Zero-DCE y Zero-DCE++ |
 | `loss.py` | Modificado | Funciones de pérdida para Zero-DCE y Zero-DCE++ |
-| `train.py` | Nuevo | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
+| `train.py` | Modificado | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
 | `test.py` | Nuevo | Código de prueba de métricas usando el dataset LOL para Zero-DCE y Zero-DCE++. |
 | `rerun_camera.py` | Nuevo | Visualizador en rerun para el Go2 y Webcam |
 | `benchmark.py` | Nuevo | Benchmark de tiempos de ejecución realizado en el Go2 |
@@ -63,19 +63,58 @@ chmod +x build.sh run.sh
    ```
    Obtén la dirección IP de tu PC (por ejemplo, con `ifconfig` o `ip a`).
 
-2. Acceso al Go2 vía Ethernet:
+2. ** En el PC local**, ejecuta los siguientes comandos para habilitar el tráfico de red:
+   ```bash
+   # 1. Asignar IP al PC en la red del Go2 (si no la tiene ya, confirma con el comando ip --br a)
+    sudo ip addr add 192.168.123.99/24 dev enx349971d67510
+
+    # 2. Crear una conexión estática dedicada para el Go2 (sin puerta de enlace para no perder tu Wi-Fi)
+    sudo nmcli connection add type ethernet con-name "Unitree-Go2" ifname enx349971d67510 ipv4.method manual ipv4.addresses 192.168.123.99/24
+
+    # 3. Evitar que NetworkManager borre la IP si el robot se reinicia o se desconecta brevemente el cable
+    sudo nmcli connection modify "Unitree-Go2" connection.autoconnect yes ipv4.may-fail no
+
+    # 4. Activar el perfil inmediatamente
+    sudo nmcli connection up "Unitree-Go2"
+   ```
+   
+   ```bash
+   # 2. Habilitar IP forwarding
+    sudo sysctl -w net.ipv4.ip_forward=1
+
+    # 3. Configurar NAT / Masquerade hacia tu Wi-Fi
+    sudo iptables -t nat -A POSTROUTING -s 192.168.123.0/24 -o wlo1 -j MASQUERADE
+    sudo iptables -I FORWARD -i enx349971d67510 -o wlo1 -j ACCEPT
+    sudo iptables -I FORWARD -i wlo1 -o enx349971d67510 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+    # 4. Asegurar que el tráfico a internet de tu PC siga saliendo por Wi-Fi y no por el cable
+    sudo ip route del default dev enx349971d67510 2>/dev/null || true
+   ```
+
+4. Acceso al Go2 vía Ethernet:
    ```bash
    ssh unitree@192.168.123.18
      Password: 123
      Opción (1) Foxy
    ```
+6. **En el Go2 Edu**, ejecuta los siguientes comando para tener acceso a internet:
+   ```bash
+   # Apuntar la puerta de enlace predeterminada a tu PC
+    sudo ip route replace default via 192.168.123.99
 
-3. **En el Go2 Edu**, inicia el contenedor:
+    # Configurar DNS de Google
+    echo "nameserver 8.8.8.8" | sudo tee /etc/resolv.conf
+
+    # Probar salida a internet
+    ping -c 2 google.com
+   ```
+
+7. **En el Go2 Edu**, inicia el contenedor:
    ```bash
    docker start -ai go2_slam_v2
    ```
 
-4. **En el Go2 Edu**, ejecuta el script indicando la IP de tu PC (`TU_IP`):
+8. **En el Go2 Edu**, dentro del repositorio, ejecuta el script indicando la IP de tu PC (`TU_IP`):
    ```bash
    # Solo realce (Zero-DCE++ y CLAHE)
    ros2 launch rerun_vis go2_vis.launch.py \

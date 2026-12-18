@@ -14,6 +14,7 @@ Implementación, extensión y evaluación en tiempo real de las arquitecturas **
 | `train.py` | Nuevo | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
 | `test.py` | Nuevo | Código de prueba de métricas usando el dataset LOL para Zero-DCE y Zero-DCE++. |
 | `rerun_camera.py` | Nuevo | Visualizador en rerun para el Go2 y Webcam |
+| `go2_vis.py` | Nuevo | Nodo de ROS2 Foxy equivalente a `rerun_camera.py` |
 | `benchmark.py` | Nuevo | Benchmark de tiempos de ejecución realizado en el Go2 |
 | `proyecto_zero_dce.ipynb` | Original, Nuevo y Modificado | Contiene las pruebas descritas en el informe, con el uso de los repositorios originales, los propios y los algoritmos clásicos |
 

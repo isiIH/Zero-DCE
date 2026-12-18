@@ -236,3 +236,8 @@ train_data/
 *.onnx
 
 data/*.zip
+
+# ROS2
+build/*
+install/*
+log/*

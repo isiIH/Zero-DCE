@@ -228,7 +228,6 @@ archive.zip
 Zero-DCE_extension/
 
 # Datasets
-*.zip
 val_data/
 train_data/
 
@@ -237,3 +236,4 @@ train_data/
 *.engine
 *.onnx
 
+data/*.zip

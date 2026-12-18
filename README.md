@@ -1,1 +1,102 @@
 # Zero-DCE
+
+Implementación, extensión y evaluación en tiempo real de las arquitecturas **Zero-DCE** y **Zero-DCE++** para el mejoramiento de imágenes en baja iluminación, comparadas frente a métodos clásicos (Gamma, HE, CLAHE y MSR) y evaluadas en detección de objetos (**YOLO11n**) y latencia sobre el robot cuadrúpedo **Unitree Go2 Edu**.
+
+---
+
+## Tabla de procedencia del código
+
+| Componente / Archivo | Categoría | Descripción breve |
+| :--- | :---: | :--- |
+| `dataLoader.py` | Modificado | Carga de imágenes para el entrenamiento de Zero-DCE y Zero-DCE++ |
+| `model.py` | Modificado | Descripción de la arquitectura DCE_Net para Zero-DCE y Zero-DCE++ |
+| `loss.py` | Modificado | Funciones de pérdida para Zero-DCE y Zero-DCE++ |
+| `train.py` | Nuevo | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
+| `test.py` | Nuevo | Código de prueba de métricas usando el dataset LOL para Zero-DCE y Zero-DCE++. |
+| `rerun_camera.py` | Nuevo | Visualizador en rerun para el Go2 y Webcam |
+| `benchmark.py` | Nuevo | Benchmark de tiempos de ejecución realizado en el Go2 |
+| `proyecto_zero_dce.ipynb` | Original, Nuevo y Modificado | Contiene las pruebas descritas en el informe, con el uso de los repositorios originales, los propios y los algoritmos clásicos |
+
+---
+
+## Instalación de paquetes
+
+### Entorno local / PC (Conda)
+
+A partir del entorno `go2` (Python 3.8), las dependencias **directas** necesarias para ejecutar `rerun_camera.py` son:
+
+```bash
+conda create -n go2 python=3.8 -y
+conda activate go2
+
+pip install \
+  torch==2.4.1 \
+  torchvision==0.19.1 \
+  numpy==1.24.4 \
+  opencv-python==5.1.0.95 \
+  rerun-sdk==0.22.0 \
+  ultralytics==8.4.223 \
+  pyiqa==0.1.15.post2
+```
+
+> **Nota sobre GPU:** El entorno listado usa `torch==2.4.1+cpu` y `torchvision==0.19.1+cpu`. Si tu PC tiene GPU NVIDIA, instala las versiones con soporte CUDA correspondientes.
+
+---
+
+## Descarga de datos
+
+| Dataset | Uso en el informe | Origen / Enlace | Notas |
+| :--- | :--- | :--- | :--- |
+| **SICE** (2002 imágenes) | Entrenamiento y validación | [GitHub Zero-DCE++](https://github.com/Li-Chongyi/Zero-DCE_extension/tree/main/Zero-DCE%2B%2B/data/train_data) | Incluido en este repositorio en formato `.zip` (carpeta `data/`) |
+| **LOL** (500 imágenes) | Evaluación de métricas (NIQE, PSNR, SSIM) | [Kaggle LOL-Dataset](https://www.kaggle.com/datasets/soumikrakshit/lol-dataset) | Incluido en este repositorio en formato `.zip` (carpeta `data/`) |
+| **ExDark** (7362 imágenes) | Evaluación de detección de objetos con YOLO11n | [Imágenes (Drive)](https://drive.google.com/file/d/1BHmPgu8EsHoFDDkMGLVoXIlCth2dW6Yx/view) y [Anotaciones (Drive)](https://drive.google.com/file/d/1P3iO3UYn7KoBi5jiUkogJq96N6maZS1i/view) | Se descarga automáticamente en el notebook de Colab |
+
+---
+
+## Ejecución en tiempo real (`rerun_camera.py`)
+
+### En el robot Unitree Go2 Edu
+
+1. **En el PC local**, inicia el ambiente de conda y el visor de Rerun:
+   ```bash
+   conda activate go2
+   rerun
+   ```
+   Obtén la dirección IP de tu PC (por ejemplo, con `ifconfig` o `ip a`).
+
+2. **En el Go2 Edu**, ejecuta el script indicando la IP de tu PC (`TU_IP`):
+   ```bash
+   # Solo realce (Zero-DCE++ y CLAHE)
+   python3 rerun_camera.py --ip TU_IP
+
+   # Con detección YOLO11n (TensorRT por defecto: yolo11n.engine) filtrando clases de ExDark
+   python3 rerun_camera.py --ip TU_IP --use-yolo --only-exdark-classes
+
+   # Usar otro modelo de YOLO
+   python3 rerun_camera.py --ip TU_IP --use-yolo --yolo-engine TU_YOLO.pt --only-exdark-classes
+   ```
+
+### En PC local (Webcam)
+
+No es necesario abrir Rerun manualmente; la ventana se lanza automáticamente (`spawn=True`) capturando desde la cámara `0` en resolución `640×480`:
+
+```bash
+python3 rerun_camera.py --webcam
+```
+
+Puedes combinar `--webcam` con los mismos argumentos opcionales (`--use-yolo`, `--yolo-engine YOLO.pt`, `--only-exdark-classes`, `--conf`, `--sf`, `--dce-weights`).
+
+### Referencia rápida de argumentos
+
+| Argumento | Valor por defecto | Descripción |
+| :--- | :--- | :--- |
+| `--webcam` | `False` | Usa la cámara web local (`0`, `640×480`) y abre Rerun localmente |
+| `--ip` | `192.168.1.209` | IP del PC receptor de Rerun (modo Go2) |
+| `--port` | `9876` | Puerto TCP de Rerun |
+| `--iface` | `eth0` | Interfaz de red para el *stream* GStreamer UDP multicast del Go2 |
+| `--dce-weights` | `Zero-DCE++/checkpoints/best_model_dce_net_ext.pth` | Ruta a los pesos de Zero-DCE++ |
+| `--sf` | `12` | Factor de submuestreo espacial para Zero-DCE++ |
+| `--use-yolo` | `False` | Activa la detección de objetos con YOLO11n |
+| `--yolo-engine` | `yolo11n.engine` | Ruta al modelo YOLO11n (`.engine` o `.pt`) |
+| `--only-exdark-classes` | `False` | Filtra las 12 clases correspondientes a ExDark dentro de COCO |
+| `--conf` | `0.25` | Umbral de confianza de YOLO11n |

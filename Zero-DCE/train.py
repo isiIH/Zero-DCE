@@ -54,7 +54,7 @@ def train_dce_net():
   train_set = LowLightLoader(args.train_path)
   val_set = LowLightLoader(args.val_path)
 
-  loader_args = dict(batch_size=args.batch_size, num_workers=args.num_workers, pin_memory=True, persistent_workers=True)
+  loader_args = dict(batch_size=args.batch_size, num_workers=args.num_workers, pin_memory=True, persistent_workers=False)
   train_loader = DataLoader(train_set, shuffle=True, **loader_args)
   val_loader = DataLoader(val_set, shuffle=False, **loader_args)
 
@@ -136,10 +136,10 @@ def get_args():
     parser.lr = 1e-4
     parser.load = False
     parser.pretrain_dir = "checkpoints/best_model.pth"
-    parser.train_path = "/go2_ws/Zero-DCE/data/train_data/"
-    parser.val_path = "/go2_ws/Zero-DCE/data/val_data/"
+    parser.train_path = "/go2_ws/Zero-DCE/data/sice_split/train/"
+    parser.val_path = "/go2_ws/Zero-DCE/data/sice_split/val/"
     parser.checkpoint_folder = "checkpoints/"
-    parser.num_workers = 2
+    parser.num_workers = 0
     parser.weight_decay = 1e-4
     parser.grad_clip_norm = 0.1
     parser.patience = 10

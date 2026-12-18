@@ -98,6 +98,14 @@ def open_go2_camera(iface: str = "eth0", multicast_ip: str = "230.1.1.1", port: 
         raise RuntimeError(f"No se pudo abrir el stream GStreamer en la interfaz {iface}.")
     return cap
 
+def open_webcam(camera_index: int = 0, width: int = 640, height: int = 480) -> cv2.VideoCapture:
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        raise RuntimeError(f"No se pudo abrir la cámara local (índice {camera_index}).")
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    return cap
+
 
 def compute_mean_intensity(img_rgb: np.ndarray) -> float:
     """Calcula la intensidad media normalizada [0, 1] promediando los 3 canales RGB (como L_exp)."""
@@ -108,9 +116,12 @@ def compute_mean_intensity(img_rgb: np.ndarray) -> float:
 # MÓDULO DE VISUALIZACIÓN (RERUN)
 # =====================================================================
 
-def setup_rerun(pc_ip: str, port: int = 9876):
-    rr.init("Go2 Real-Time Camera", spawn=False)
-    rr.connect_tcp(f"{pc_ip}:{port}")
+def setup_rerun(pc_ip: str, port: int = 9876, local: bool = False):
+    if local:
+        rr.init("Local Webcam Real-Time", spawn=True)
+    else:
+        rr.init("Go2 Real-Time Camera", spawn=False)
+        rr.connect_tcp(f"{pc_ip}:{port}")
 
     blueprint = rrb.Blueprint(
         rrb.Vertical(
@@ -223,17 +234,25 @@ def parse_args():
     )
     parser.add_argument("--conf", type=float, default=0.25, help="Umbral de confianza de YOLO.")
     parser.add_argument("--sf", type=int, default=12, help="Factor de escala para Zero-DCE++")
+    parser.add_argument(
+        "--webcam",
+        action="store_true",
+        help="Usa la cámara web local y abre Rerun localmente."
+    )
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
 
-    pc_ip = args.ip
-    if not pc_ip:
-        pc_ip = input("Ingresa la dirección IP de tu PC para Rerun (ej. 192.168.1.209): ").strip()
-    if not pc_ip:
-        raise ValueError("Debes ingresar una dirección IP válida.")
+    if args.webcam:
+        pc_ip = None
+    else:
+        pc_ip = args.ip
+        if not pc_ip:
+            pc_ip = input("Ingresa la dirección IP de tu PC para Rerun (ej. 192.168.1.209): ").strip()
+        if not pc_ip:
+            raise ValueError("Debes ingresar una dirección IP válida.")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"[INFO] Dispositivo activo: {device}")
@@ -250,14 +269,18 @@ def main():
         detector = None
         class_names = None
 
-    print("[INFO] Ejecutando warm-up en GPU...")
+    print(f"[INFO] Ejecutando warm-up en {device}...")
     warmup_models(dce, clahe, detector)
     sync_gpu(device)
 
-    setup_rerun(pc_ip, port=args.port)
-    cap = open_go2_camera(iface=args.iface)
+    setup_rerun(pc_ip, port=args.port, local=args.webcam)
 
-    print(f"[INFO] Transmitiendo a {pc_ip}:{args.port} | YOLO: {'ON' if detector else 'OFF'}. Presiona Ctrl+C para detener.\n")
+    if args.webcam:
+        cap = open_webcam(camera_index=0, width=640, height=480)
+        print(f"[INFO] Modo LOCAL (webcam 0 @ 640x480) | YOLO: {'ON' if detector else 'OFF'}. Presiona Ctrl+C para detener.\n")
+    else:
+        cap = open_go2_camera(iface=args.iface)
+        print(f"[INFO] Transmitiendo a {pc_ip}:{args.port} | YOLO: {'ON' if detector else 'OFF'}. Presiona Ctrl+C para detener.\n")
 
     timings = {"cam": [], "dce": [], "clahe": [], "yolo_avg": [], "rerun": [], "total": []}
     frame_idx = 0

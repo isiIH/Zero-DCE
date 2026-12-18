@@ -18,15 +18,14 @@ class SPA_Loss(nn.Module):
     self.pool = nn.AvgPool2d(4)
 
   def forward(self, org_img, pred_img):
-    # Y
+    # I
     org_mean = torch.mean(org_img, 1, keepdim=True)
     org_mean = self.pool(org_mean)
 
-    # I
+    # Y
     pred_mean = torch.mean(pred_img, 1, keepdim=True)
     pred_mean = self.pool(pred_mean)
 
-    # (B, 4, H/4, W/4)
     d_org = F.conv2d(org_mean, self.kernel, padding=1)
     d_enhance = F.conv2d(pred_mean, self.kernel, padding=1)
 
@@ -71,8 +70,8 @@ class ILLUM_Loss(nn.Module):
     self.weight = weight
 
   def forward(self, x):
-    dx = torch.diff(x, dim=2) # H
-    dy = torch.diff(x, dim=3) # W
+    dx = torch.diff(x, dim=2)
+    dy = torch.diff(x, dim=3)
 
     diff_h_sq = dx ** 2
     diff_w_sq = dy ** 2

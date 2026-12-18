@@ -76,7 +76,7 @@ pip install \
    docker start -ai go2_slam_v2
    ```
 
-5. **En el Go2 Edu**, ejecuta el script indicando la IP de tu PC (`TU_IP`):
+5. **En el Go2 Edu**, dentro del repositorio, ejecuta el script indicando la IP de tu PC (`TU_IP`):
    ```bash
    # Solo realce (Zero-DCE++ y CLAHE)
    python3 rerun_camera.py --ip TU_IP

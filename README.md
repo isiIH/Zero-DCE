@@ -11,7 +11,7 @@ Implementación, extensión y evaluación en tiempo real de las arquitecturas **
 | `dataLoader.py` | Modificado | Carga de imágenes para el entrenamiento de Zero-DCE y Zero-DCE++ |
 | `model.py` | Modificado | Descripción de la arquitectura DCE_Net para Zero-DCE y Zero-DCE++ |
 | `loss.py` | Modificado | Funciones de pérdida para Zero-DCE y Zero-DCE++ |
-| `train.py` | Nuevo | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
+| `train.py` | Modificado | Código de entrenamiento usando el dataset SICE para Zero-DCE y Zero-DCE++. Debido al número de imágenes, solo se puede ejecutar su código equivalente en Colab |
 | `test.py` | Nuevo | Código de prueba de métricas usando el dataset LOL para Zero-DCE y Zero-DCE++. |
 | `rerun_camera.py` | Nuevo | Visualizador en rerun para el Go2 y Webcam |
 | `benchmark.py` | Nuevo | Benchmark de tiempos de ejecución realizado en el Go2 |

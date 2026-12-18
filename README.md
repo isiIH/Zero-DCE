@@ -64,7 +64,19 @@ pip install \
    ```
    Obtén la dirección IP de tu PC (por ejemplo, con `ifconfig` o `ip a`).
 
-2. **En el Go2 Edu**, ejecuta el script indicando la IP de tu PC (`TU_IP`):
+2. Acceso al Go2 vía Ethernet:
+   ```bash
+   ssh unitree@192.168.123.18
+     Password: 123
+     Opción (1) Foxy
+   ```
+
+3. **En el Go2 Edu**, inicia el contenedor:
+   ```bash
+   docker start -ai go2_slam_v2
+   ```
+
+5. **En el Go2 Edu**, ejecuta el script indicando la IP de tu PC (`TU_IP`):
    ```bash
    # Solo realce (Zero-DCE++ y CLAHE)
    python3 rerun_camera.py --ip TU_IP
